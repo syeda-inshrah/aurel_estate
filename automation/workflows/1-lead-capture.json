@@ -1,0 +1,563 @@
+{
+  "name": "Aurel Estates · 1 · New lead capture",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aurel-lead-capture",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "aurel001-0001-4000-8000-000000000000",
+      "name": "Signed webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "aurel-lead-capture"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Verify the HMAC signature, timestamp and nonce, then validate the payload.\n// Needs NODE_FUNCTION_ALLOW_BUILTIN=crypto and AUREL_WEBHOOK_SECRET in n8n's environment.\nconst crypto = require('crypto');\nconst item = $input.first();\nconst headers = item.json.headers || {};\nconst secret = $env.AUREL_WEBHOOK_SECRET;\nconst fail = (httpStatus, error) => [{ json: { valid: false, httpStatus, error } }];\nif (!secret) return fail(500, 'receiver not configured');\n\nconst ts = headers['x-aurel-timestamp'];\nconst nonce = headers['x-aurel-nonce'];\nconst sig = headers['x-aurel-signature'];\nconst raw = item.binary && item.binary.data\n  ? Buffer.from(item.binary.data.data, 'base64').toString('utf8')\n  : JSON.stringify(item.json.body);\nif (!ts || !nonce || !sig || !/^\\d{9,11}$/.test(ts) || !/^[a-f0-9]{32}$/.test(nonce)) return fail(401, 'missing signature');\nif (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return fail(401, 'stale timestamp');\nconst expected = Buffer.from('v1=' + crypto.createHmac('sha256', secret).update(ts + '.' + nonce + '.' + raw).digest('hex'));\nconst given = Buffer.from(String(sig));\nif (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return fail(401, 'bad signature');\n\n// Replay protection. Static data persists only for executions of the ACTIVE workflow.\nconst store = $getWorkflowStaticData('global');\nstore.nonces = store.nonces || {};\nconst now = Date.now();\nfor (const [k, t] of Object.entries(store.nonces)) if (now - t > 600000) delete store.nonces[k];\nif (store.nonces[nonce]) return fail(401, 'replayed request');\nstore.nonces[nonce] = now;\n\nlet body;\ntry { body = typeof item.json.body === 'object' && item.json.body ? item.json.body : JSON.parse(raw); } catch (e) { return fail(400, 'invalid json'); }\nconst EVENTS = [\"lead.captured\"];\nconst uuid = (v) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);\nif (!body || !EVENTS.includes(body.eventType) || !uuid(body.eventId) || typeof body.idempotencyKey !== 'string' || body.idempotencyKey.length > 200) {\n  return fail(422, 'invalid envelope');\n}\nconst s = (v, n) => String(v == null ? '' : v).slice(0, n);\nconst email = (v) => typeof v === 'string' && v.length <= 254 && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(v);\nconst ref = (v) => typeof v === 'string' && /^AE[LR]-[A-Z0-9]{4,10}$/.test(v);\nlet data;\nconst l = body.lead;\nif (!l || !uuid(l.id) || !ref(l.reference) || !email(l.email) || !['concierge', 'viewing'].includes(l.source)) return fail(422, 'invalid lead');\nconst tags = Array.isArray(l.lifestyle) ? l.lifestyle.filter((t) => /^[a-z-]{2,20}$/.test(t)).slice(0, 12) : [];\nconst homes = Array.isArray(l.interestedPropertyIds) ? l.interestedPropertyIds.filter((p) => /^AE-\\d{3}$/.test(p)).slice(0, 6) : [];\ndata = {\n  id: l.id, reference: l.reference, name: s(l.name, 80), email: s(l.email, 254), source: l.source,\n  city: s(l.city, 20), propertyType: s(l.propertyType, 20), budgetUsd: Number.isInteger(l.budgetUsd) ? l.budgetUsd : '',\n  minBedrooms: Number.isInteger(l.minBedrooms) ? l.minBedrooms : '', timeline: s(l.timeline, 10),\n  lifestyle: tags.join(', '), homes: homes.join(', '), marketingConsent: l.marketingConsent === true ? 'yes' : 'no', createdAt: s(l.createdAt, 30),\n};\nstore.processed = store.processed || {};\nreturn [{ json: {\n  valid: true,\n  duplicate: Boolean(store.processed[body.idempotencyKey]),\n  eventId: body.eventId, eventType: body.eventType, idempotencyKey: body.idempotencyKey,\n  data,\n} }];"
+      },
+      "id": "aurel001-0002-4000-8000-000000000000",
+      "name": "Verify and validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aurel001-0003-4000-8000-000000000000",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "aurel001-0004-4000-8000-000000000000",
+      "name": "Valid request?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: $json.error }) }}",
+        "options": {
+          "responseCode": "={{ $json.httpStatus }}"
+        }
+      },
+      "id": "aurel001-0005-4000-8000-000000000000",
+      "name": "Respond rejected",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aurel001-0006-4000-8000-000000000000",
+              "leftValue": "={{ $json.duplicate }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "aurel001-0007-4000-8000-000000000000",
+      "name": "Already processed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, duplicate: true }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "aurel001-0008-4000-8000-000000000000",
+      "name": "Respond duplicate",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aurel001-0009-4000-8000-000000000000",
+              "leftValue": "={{ $env.AUREL_SHEETS_ENABLED === 'true' }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "aurel001-0010-4000-8000-000000000000",
+      "name": "Sheets enabled?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        880,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "appendOrUpdate",
+        "documentId": {
+          "__rl": true,
+          "value": "={{ $env.AUREL_SHEET_ID }}",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Leads",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "Lead ID": "={{ $('Verify and validate').first().json.data.id }}",
+            "Reference": "={{ $('Verify and validate').first().json.data.reference }}",
+            "Name": "={{ $('Verify and validate').first().json.data.name }}",
+            "Email": "={{ $('Verify and validate').first().json.data.email }}",
+            "Source": "={{ $('Verify and validate').first().json.data.source }}",
+            "City": "={{ $('Verify and validate').first().json.data.city }}",
+            "Type": "={{ $('Verify and validate').first().json.data.propertyType }}",
+            "Budget": "={{ $('Verify and validate').first().json.data.budgetUsd }}",
+            "Bedrooms": "={{ $('Verify and validate').first().json.data.minBedrooms }}",
+            "Timeline": "={{ $('Verify and validate').first().json.data.timeline }}",
+            "Lifestyle": "={{ $('Verify and validate').first().json.data.lifestyle }}",
+            "Homes": "={{ $('Verify and validate').first().json.data.homes }}",
+            "Follow-up consent": "={{ $('Verify and validate').first().json.data.marketingConsent }}",
+            "Received": "={{ $('Verify and validate').first().json.data.createdAt }}"
+          },
+          "matchingColumns": [
+            "Lead ID"
+          ],
+          "schema": [
+            {
+              "id": "Lead ID",
+              "displayName": "Lead ID",
+              "required": false,
+              "defaultMatch": true,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Reference",
+              "displayName": "Reference",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Name",
+              "displayName": "Name",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Email",
+              "displayName": "Email",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Source",
+              "displayName": "Source",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "City",
+              "displayName": "City",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Type",
+              "displayName": "Type",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Budget",
+              "displayName": "Budget",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Bedrooms",
+              "displayName": "Bedrooms",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Timeline",
+              "displayName": "Timeline",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Lifestyle",
+              "displayName": "Lifestyle",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Homes",
+              "displayName": "Homes",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Follow-up consent",
+              "displayName": "Follow-up consent",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            },
+            {
+              "id": "Received",
+              "displayName": "Received",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "type": "string",
+              "canBeUsedToMatch": true
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "aurel001-0011-4000-8000-000000000000",
+      "name": "Upsert Leads row (by Lead ID)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [
+        1100,
+        260
+      ],
+      "onError": "continueErrorOutput",
+      "notes": "Select your Google Sheets credential after import. Upserting by Lead ID keeps retries idempotent."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'sheet write failed' }) }}",
+        "options": {
+          "responseCode": 500
+        }
+      },
+      "id": "aurel001-0012-4000-8000-000000000000",
+      "name": "Respond sheet failed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1320,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Name the outcome reported back to the app.\nreturn [{ json: { result: 'recorded' } }];"
+      },
+      "id": "aurel001-0013-4000-8000-000000000000",
+      "name": "Result: recorded",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        260
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Name the outcome reported back to the app.\nreturn [{ json: { result: 'logged' } }];"
+      },
+      "id": "aurel001-0014-4000-8000-000000000000",
+      "name": "Result: logged",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1100,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Remember the idempotency key (so a retry reports \"duplicate\") and log the run without personal data.\nconst v = $('Verify and validate').first().json;\nconst result = $input.first().json.result;\nconst store = $getWorkflowStaticData('global');\nstore.processed = store.processed || {};\nstore.processed[v.idempotencyKey] = Date.now();\nconst keys = Object.keys(store.processed);\nif (keys.length > 2000) for (const k of keys.slice(0, keys.length - 2000)) delete store.processed[k];\nstore.log = (store.log || []).slice(-199);\nstore.log.push({ at: new Date().toISOString(), eventId: v.eventId, eventType: v.eventType, result });\nreturn [{ json: { ok: true, result } }];"
+      },
+      "id": "aurel001-0015-4000-8000-000000000000",
+      "name": "Mark processed and log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "aurel001-0016-4000-8000-000000000000",
+      "name": "Respond ok",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1760,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Signed webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify and validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify and validate": {
+      "main": [
+        [
+          {
+            "node": "Valid request?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid request?": {
+      "main": [
+        [
+          {
+            "node": "Already processed?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already processed?": {
+      "main": [
+        [
+          {
+            "node": "Respond duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Sheets enabled?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sheets enabled?": {
+      "main": [
+        [
+          {
+            "node": "Upsert Leads row (by Lead ID)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Result: logged",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Upsert Leads row (by Lead ID)": {
+      "main": [
+        [
+          {
+            "node": "Result: recorded",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond sheet failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Result: recorded": {
+      "main": [
+        [
+          {
+            "node": "Mark processed and log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Result: logged": {
+      "main": [
+        [
+          {
+            "node": "Mark processed and log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark processed and log": {
+      "main": [
+        [
+          {
+            "node": "Respond ok",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}

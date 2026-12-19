@@ -1,0 +1,63 @@
+{
+  "name": "aurel-estates",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Aurel Estates — fictional luxury real estate demo by Axonvia (local development only).",
+  "engines": {
+    "node": ">=20.19 <23"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint .",
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "playwright test",
+    "db:setup": "tsx scripts/db-setup.ts",
+    "db:seed-demo": "tsx scripts/seed-demo-leads.ts",
+    "db:reset": "tsx scripts/demo-reset.ts",
+    "admin:create": "tsx scripts/admin-create.ts",
+    "mock:n8n": "node scripts/mock-n8n.mjs",
+    "verify:n8n": "tsx scripts/verify-n8n.ts",
+    "followups:run": "tsx scripts/follow-ups.ts",
+    "n8n:local": "node scripts/n8n-local.mjs",
+    "journey:live": "tsx --conditions=react-server scripts/live-journey.ts",
+    "workflow:build": "node scripts/build-n8n-workflow.mjs",
+    "test:e2e:full": "npm run build && playwright test",
+    "icons:build": "node scripts/build-icons.mjs"
+  },
+  "dependencies": {
+    "@fontsource-variable/cormorant-garamond": "5.3.1",
+    "@fontsource-variable/manrope": "5.3.2",
+    "bcryptjs": "3.0.3",
+    "better-sqlite3": "12.11.1",
+    "gsap": "^3.15.1",
+    "next": "16.5.2",
+    "nodemailer": "10.6.7",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
+    "server-only": "0.0.1",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
+    "@playwright/test": "1.66.0",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/better-sqlite3": "^7.6.13",
+    "@types/node": "^20.19.0",
+    "@types/nodemailer": "8.0.2",
+    "@types/react": "^19.2.0",
+    "@types/react-dom": "^19.2.0",
+    "@types/smtp-server": "3.5.13",
+    "eslint": "^9.39.0",
+    "eslint-config-next": "16.5.2",
+    "sharp": "0.35.6",
+    "smtp-server": "3.22.0",
+    "tailwindcss": "4.3.5",
+    "tsx": "^4.21.0",
+    "typescript": "5.9.3",
+    "vitest": "^4.1.12"
+  }
+}

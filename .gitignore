@@ -1,0 +1,22 @@
+node_modules/
+.next/
+out/
+coverage/
+playwright-report/
+test-results/
+*.tsbuildinfo
+next-env.d.ts
+# secrets — never commit
+.env
+.env.local
+.env.*.local
+# Local databases may contain lead data. Never commit anything in data/.
+data/*
+!data/.gitkeep
+# Database backups contain the same lead data: never commit them.
+backups/*
+!backups/README.md
+*.db
+*.db-journal
+docs/screenshots/*.tmp.png
+docs/lighthouse/*.json

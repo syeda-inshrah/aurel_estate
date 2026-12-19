@@ -1,0 +1,433 @@
+{
+  "name": "Aurel Estates · 5 · Admin notifications",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "aurel-admin-notifications",
+        "responseMode": "responseNode",
+        "options": {
+          "rawBody": true
+        }
+      },
+      "id": "aurel005-0001-4000-8000-000000000000",
+      "name": "Signed webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        300
+      ],
+      "webhookId": "aurel-admin-notifications"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Verify the HMAC signature, timestamp and nonce, then validate the payload.\n// Needs NODE_FUNCTION_ALLOW_BUILTIN=crypto and AUREL_WEBHOOK_SECRET in n8n's environment.\nconst crypto = require('crypto');\nconst item = $input.first();\nconst headers = item.json.headers || {};\nconst secret = $env.AUREL_WEBHOOK_SECRET;\nconst fail = (httpStatus, error) => [{ json: { valid: false, httpStatus, error } }];\nif (!secret) return fail(500, 'receiver not configured');\n\nconst ts = headers['x-aurel-timestamp'];\nconst nonce = headers['x-aurel-nonce'];\nconst sig = headers['x-aurel-signature'];\nconst raw = item.binary && item.binary.data\n  ? Buffer.from(item.binary.data.data, 'base64').toString('utf8')\n  : JSON.stringify(item.json.body);\nif (!ts || !nonce || !sig || !/^\\d{9,11}$/.test(ts) || !/^[a-f0-9]{32}$/.test(nonce)) return fail(401, 'missing signature');\nif (Math.abs(Date.now() / 1000 - Number(ts)) > 300) return fail(401, 'stale timestamp');\nconst expected = Buffer.from('v1=' + crypto.createHmac('sha256', secret).update(ts + '.' + nonce + '.' + raw).digest('hex'));\nconst given = Buffer.from(String(sig));\nif (expected.length !== given.length || !crypto.timingSafeEqual(expected, given)) return fail(401, 'bad signature');\n\n// Replay protection. Static data persists only for executions of the ACTIVE workflow.\nconst store = $getWorkflowStaticData('global');\nstore.nonces = store.nonces || {};\nconst now = Date.now();\nfor (const [k, t] of Object.entries(store.nonces)) if (now - t > 600000) delete store.nonces[k];\nif (store.nonces[nonce]) return fail(401, 'replayed request');\nstore.nonces[nonce] = now;\n\nlet body;\ntry { body = typeof item.json.body === 'object' && item.json.body ? item.json.body : JSON.parse(raw); } catch (e) { return fail(400, 'invalid json'); }\nconst EVENTS = [\"admin.alert\"];\nconst uuid = (v) => typeof v === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(v);\nif (!body || !EVENTS.includes(body.eventType) || !uuid(body.eventId) || typeof body.idempotencyKey !== 'string' || body.idempotencyKey.length > 200) {\n  return fail(422, 'invalid envelope');\n}\nconst s = (v, n) => String(v == null ? '' : v).slice(0, n);\nconst email = (v) => typeof v === 'string' && v.length <= 254 && /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(v);\nconst ref = (v) => typeof v === 'string' && /^AE[LR]-[A-Z0-9]{4,10}$/.test(v);\nlet data;\nconst l = body.lead;\nif (!l || !uuid(l.id) || !ref(l.reference) || l.tier !== 'hot' || !Number.isInteger(l.score)) return fail(422, 'invalid alert');\nconst reasons = Array.isArray(l.reasons) ? l.reasons.slice(0, 10).map((r) => '- ' + s(r && r.label, 80) + ' (+' + (Number(r && r.points) || 0) + ')') : [];\ndata = { reference: l.reference, score: l.score, timeline: s(l.timeline, 10), reasons, dashboardUrl: s(body.dashboardUrl, 300) };\nstore.processed = store.processed || {};\nreturn [{ json: {\n  valid: true,\n  duplicate: Boolean(store.processed[body.idempotencyKey]),\n  eventId: body.eventId, eventType: body.eventType, idempotencyKey: body.idempotencyKey,\n  data,\n} }];"
+      },
+      "id": "aurel005-0002-4000-8000-000000000000",
+      "name": "Verify and validate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aurel005-0003-4000-8000-000000000000",
+              "leftValue": "={{ $json.valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "aurel005-0004-4000-8000-000000000000",
+      "name": "Valid request?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        440,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: $json.error }) }}",
+        "options": {
+          "responseCode": "={{ $json.httpStatus }}"
+        }
+      },
+      "id": "aurel005-0005-4000-8000-000000000000",
+      "name": "Respond rejected",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        660,
+        520
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aurel005-0006-4000-8000-000000000000",
+              "leftValue": "={{ $json.duplicate }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "aurel005-0007-4000-8000-000000000000",
+      "name": "Already processed?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        660,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: true, duplicate: true }) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "aurel005-0008-4000-8000-000000000000",
+      "name": "Respond duplicate",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        880,
+        100
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Internal alert: a reference and a dashboard link, no buyer contact details.\nconst d = $('Verify and validate').first().json.data;\nconst text = ['A lead has qualified as Hot.', '', 'Lead: ' + d.reference, 'Score: ' + d.score, '', 'Why:', ...d.reasons, '', 'Open in the dashboard: ' + d.dashboardUrl, '', 'Aurel Estates (fictional demo)'].join('\\n');\nreturn [{ json: { subject: '[Aurel demo] Hot lead ' + d.reference, text } }];"
+      },
+      "id": "aurel005-0009-4000-8000-000000000000",
+      "name": "Prepare message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        880,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "aurel005-0010-4000-8000-000000000000",
+              "leftValue": "={{ $env.AUREL_EMAIL_MODE === 'test' && /^[^\\s@]+@[^\\s@]+$/.test($env.AUREL_TEST_RECIPIENT || '') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "aurel005-0011-4000-8000-000000000000",
+      "name": "Send to test inbox?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1100,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "fromEmail": "={{ $env.AUREL_SENDER_EMAIL }}",
+        "toEmail": "={{ $env.AUREL_TEST_RECIPIENT }}",
+        "subject": "={{ $json.subject }}",
+        "emailFormat": "text",
+        "text": "={{ $json.text }}",
+        "options": {
+          "appendAttribution": false
+        }
+      },
+      "id": "aurel005-0012-4000-8000-000000000000",
+      "name": "Send to TEST inbox only",
+      "type": "n8n-nodes-base.emailSend",
+      "typeVersion": 2.1,
+      "position": [
+        1320,
+        200
+      ],
+      "onError": "continueErrorOutput",
+      "notes": "Sends ONLY to AUREL_TEST_RECIPIENT, never to an address from the payload. Select an SMTP credential after import."
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ ok: false, error: 'smtp send failed' }) }}",
+        "options": {
+          "responseCode": 502
+        }
+      },
+      "id": "aurel005-0013-4000-8000-000000000000",
+      "name": "Respond send failed",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1540,
+        460
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Name the outcome reported back to the app.\nreturn [{ json: { result: 'notified' } }];"
+      },
+      "id": "aurel005-0014-4000-8000-000000000000",
+      "name": "Result: notified",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1540,
+        200
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Name the outcome reported back to the app.\nreturn [{ json: { result: 'previewed' } }];"
+      },
+      "id": "aurel005-0015-4000-8000-000000000000",
+      "name": "Result: previewed",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1320,
+        420
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Remember the idempotency key (so a retry reports \"duplicate\") and log the run without personal data.\nconst v = $('Verify and validate').first().json;\nconst result = $input.first().json.result;\nconst store = $getWorkflowStaticData('global');\nstore.processed = store.processed || {};\nstore.processed[v.idempotencyKey] = Date.now();\nconst keys = Object.keys(store.processed);\nif (keys.length > 2000) for (const k of keys.slice(0, keys.length - 2000)) delete store.processed[k];\nstore.log = (store.log || []).slice(-199);\nstore.log.push({ at: new Date().toISOString(), eventId: v.eventId, eventType: v.eventType, result });\nreturn [{ json: { ok: true, result } }];"
+      },
+      "id": "aurel005-0016-4000-8000-000000000000",
+      "name": "Mark processed and log",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1760,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      },
+      "id": "aurel005-0017-4000-8000-000000000000",
+      "name": "Respond ok",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.1,
+      "position": [
+        1980,
+        300
+      ]
+    }
+  ],
+  "connections": {
+    "Signed webhook": {
+      "main": [
+        [
+          {
+            "node": "Verify and validate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Verify and validate": {
+      "main": [
+        [
+          {
+            "node": "Valid request?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Valid request?": {
+      "main": [
+        [
+          {
+            "node": "Already processed?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond rejected",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Already processed?": {
+      "main": [
+        [
+          {
+            "node": "Respond duplicate",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Prepare message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Prepare message": {
+      "main": [
+        [
+          {
+            "node": "Send to test inbox?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to test inbox?": {
+      "main": [
+        [
+          {
+            "node": "Send to TEST inbox only",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Result: previewed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send to TEST inbox only": {
+      "main": [
+        [
+          {
+            "node": "Result: notified",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond send failed",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Result: notified": {
+      "main": [
+        [
+          {
+            "node": "Mark processed and log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Result: previewed": {
+      "main": [
+        [
+          {
+            "node": "Mark processed and log",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Mark processed and log": {
+      "main": [
+        [
+          {
+            "node": "Respond ok",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": false
+  },
+  "pinData": {},
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": []
+}
